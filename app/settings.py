@@ -9,6 +9,8 @@ DEFAULTS = {
     "focus_hotkey": "/",
     "voice": "af_heart",
     "always_on_top": True,
+    "blend_voice": None,
+    "blend_amount": 50,
 }
 
 

@@ -29,6 +29,7 @@ from focus import get_active_window, switch_to
 from progress import LOADING_STEPS, events, show_progress
 
 CABLE_NAME = "CABLE Input"
+NO_BLEND = "(none)"
 
 
 def load():
@@ -88,6 +89,50 @@ def build_app(root, speaker, voices):
 
     top_toggle = tk.Checkbutton(top_row, text="Always on top", variable=always_on_top, command=on_top_toggle)
     top_toggle.pack(side="right")
+
+    blend_row = tk.Frame(root)
+    blend_row.pack(padx=10, pady=(5, 0), fill="x")
+    tk.Label(blend_row, text="Mix with:").pack(side="left")
+
+    if settings["blend_voice"] in voices:
+        speaker.blend_voice = settings["blend_voice"]
+    speaker.blend_amount = settings["blend_amount"] / 100
+
+    blend_choice = tk.StringVar(value=speaker.blend_voice or NO_BLEND)
+    blend_menu = tk.OptionMenu(blend_row, blend_choice, NO_BLEND, *voices)
+    blend_menu.pack(side="left", padx=5)
+
+    blend_slider = tk.Scale(blend_row, from_=0, to=100, orient="horizontal", length=150, label="Mix %")
+    blend_slider.set(settings["blend_amount"])
+    blend_slider.pack(side="left", padx=5)
+
+    def update_slider_state():
+        if speaker.blend_voice:
+            blend_slider["state"] = "normal"
+        else:
+            blend_slider["state"] = "disabled"
+
+    def on_blend_voice_change(*args):
+        if blend_choice.get() == NO_BLEND:
+            speaker.blend_voice = None
+        else:
+            speaker.blend_voice = blend_choice.get()
+        settings["blend_voice"] = speaker.blend_voice
+        save_settings(settings)
+        update_slider_state()
+
+    def on_slider_move(value):
+        speaker.blend_amount = int(value) / 100
+
+    def on_slider_release(event):
+        # Saving only when the slider is let go, not on every tiny move
+        settings["blend_amount"] = blend_slider.get()
+        save_settings(settings)
+
+    blend_choice.trace_add("write", on_blend_voice_change)
+    blend_slider["command"] = on_slider_move
+    blend_slider.bind("<ButtonRelease-1>", on_slider_release)
+    update_slider_state()
 
     entry = tk.Entry(root, width=50, font=("Segoe UI", 12))
     entry.pack(padx=10, pady=10)

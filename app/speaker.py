@@ -46,6 +46,8 @@ class Speaker:
         british = KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", model=american.model)
         self.pipelines = {"a": american, "b": british}
         self.voice = DEFAULT_VOICE
+        self.blend_voice = None
+        self.blend_amount = 0.5  # how much of blend_voice to mix in, from 0 to 1
         self.stopped = threading.Event()
 
         show_progress(3, "Opening audio devices...")
@@ -54,6 +56,16 @@ class Speaker:
             stream = sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device)
             stream.start()
             self.streams.append(stream)
+
+    def current_voice(self):
+        if not self.blend_voice:
+            return self.voice
+
+        # A voice is a list of numbers, so a blend is a weighted average of two voices
+        pipeline = self.pipelines[self.voice[0]]
+        first = pipeline.load_voice(self.voice)
+        second = pipeline.load_voice(self.blend_voice)
+        return first * (1 - self.blend_amount) + second * self.blend_amount
 
     def warm_up(self):
         for _ in self.pipelines[self.voice[0]]("Hello.", voice=self.voice):
@@ -79,8 +91,9 @@ class Speaker:
         self.stopped.clear()
         chunks = queue.Queue()
 
-        voice = self.voice
-        pipeline = self.pipelines[voice[0]]
+        # The first voice's accent decides the pronunciation rules
+        pipeline = self.pipelines[self.voice[0]]
+        voice = self.current_voice()
 
         def generate():
             for _, _, audio in pipeline(text, voice=voice):
