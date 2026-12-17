@@ -1,12 +1,13 @@
 import os
 import sys
 import warnings
-from pathlib import Path
+
+from settings import DATA_FOLDER, load_settings, save_settings
 
 # pythonw has no terminal, so print() and error output have nowhere to go
 # (and some libraries crash because of it), so send them to a log file instead
 if sys.stdout is None or sys.stderr is None:
-    log_file = open(Path(__file__).parent.parent / "log.txt", "w", buffering=1)
+    log_file = open(DATA_FOLDER / "log.txt", "w", buffering=1)
     sys.stdout = log_file
     sys.stderr = log_file
 
@@ -28,7 +29,6 @@ from focus import get_active_window, switch_to
 from progress import LOADING_STEPS, events, show_progress
 
 CABLE_NAME = "CABLE Input"
-FOCUS_HOTKEY = "/"
 
 
 def load():
@@ -52,6 +52,7 @@ def load():
 
 
 def build_app(root, speaker, voices):
+    settings = load_settings()
     texts = queue.Queue()
 
     def speak_worker():
@@ -60,14 +61,33 @@ def build_app(root, speaker, voices):
 
     threading.Thread(target=speak_worker, daemon=True).start()
 
+    # The saved voice might have been deleted since, so only use it if it still exists
+    if settings["voice"] in voices:
+        speaker.voice = settings["voice"]
     voice_choice = tk.StringVar(value=speaker.voice)
 
     def on_voice_change(*args):
         speaker.voice = voice_choice.get()
+        settings["voice"] = speaker.voice
+        save_settings(settings)
+
+    top_row = tk.Frame(root)
+    top_row.pack(padx=10, pady=(10, 0), fill="x")
 
     voice_choice.trace_add("write", on_voice_change)
-    voice_menu = tk.OptionMenu(root, voice_choice, *voices)
-    voice_menu.pack(padx=10, pady=(10, 0), anchor="w")
+    voice_menu = tk.OptionMenu(top_row, voice_choice, *voices)
+    voice_menu.pack(side="left")
+
+    always_on_top = tk.BooleanVar(value=settings["always_on_top"])
+    root.attributes("-topmost", always_on_top.get())
+
+    def on_top_toggle():
+        root.attributes("-topmost", always_on_top.get())
+        settings["always_on_top"] = always_on_top.get()
+        save_settings(settings)
+
+    top_toggle = tk.Checkbutton(top_row, text="Always on top", variable=always_on_top, command=on_top_toggle)
+    top_toggle.pack(side="right")
 
     entry = tk.Entry(root, width=50, font=("Segoe UI", 12))
     entry.pack(padx=10, pady=10)
@@ -112,8 +132,48 @@ def build_app(root, speaker, voices):
 
     # keyboard runs its callback on its own thread, and tkinter must only be
     # touched from the main thread, so it sends an event instead
-    keyboard.add_hotkey(FOCUS_HOTKEY, lambda: root.event_generate("<<FocusBox>>", when="tail"))
+    def send_focus_event():
+        root.event_generate("<<FocusBox>>", when="tail")
+
+    hotkey_handle = keyboard.add_hotkey(settings["focus_hotkey"], send_focus_event)
     root.bind("<<FocusBox>>", on_focus_hotkey)
+
+    hotkey_row = tk.Frame(root)
+    hotkey_row.pack(padx=10, pady=(0, 10), fill="x")
+    tk.Label(hotkey_row, text="Jump-to-box key:").pack(side="left")
+    hotkey_button = tk.Button(hotkey_row, text=settings["focus_hotkey"], width=12)
+    hotkey_button.pack(side="left", padx=5)
+
+    new_hotkeys = queue.Queue()
+
+    def wait_for_new_hotkey():
+        # Blocks until a key (or combination like ctrl+/) is pressed and released
+        new_hotkeys.put(keyboard.read_hotkey(suppress=False))
+
+    def check_new_hotkey():
+        nonlocal hotkey_handle
+        if new_hotkeys.empty():
+            root.after(100, check_new_hotkey)
+            return
+
+        new_hotkey = new_hotkeys.get()
+        # Esc cancels, since it already means "stop" in this app
+        if new_hotkey != "esc":
+            keyboard.remove_hotkey(hotkey_handle)
+            hotkey_handle = keyboard.add_hotkey(new_hotkey, send_focus_event)
+            settings["focus_hotkey"] = new_hotkey
+            save_settings(settings)
+
+        hotkey_button["text"] = settings["focus_hotkey"]
+        hotkey_button["state"] = "normal"
+
+    def on_change_hotkey():
+        hotkey_button["text"] = "Press a key..."
+        hotkey_button["state"] = "disabled"
+        threading.Thread(target=wait_for_new_hotkey, daemon=True).start()
+        check_new_hotkey()
+
+    hotkey_button["command"] = on_change_hotkey
 
     entry.bind("<Return>", on_enter)
     entry.bind("<Escape>", on_escape)
