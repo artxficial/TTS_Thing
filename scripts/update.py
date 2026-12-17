@@ -12,7 +12,7 @@ VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/version.txt"
 ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
 APP_FOLDER = Path(__file__).parent.parent
 # Files from before the folders were reorganized
-OLD_FILES = ("tts.py", "update.py", "download_models.py", "README.txt")
+OLD_FILES = ("tts.py", "update.py", "download_models.py", "README.txt", "app/speaker.py", "app/focus.py")
 SKIPPED = ("venv", ".git", "data")
 
 

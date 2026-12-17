@@ -9,11 +9,10 @@ import torch
 from huggingface_hub.constants import HF_HUB_CACHE
 from kokoro import KPipeline
 
+from audio_output import AudioOutput
 from progress import show_progress
 
-SAMPLE_RATE = 24000
 DEFAULT_VOICE = "af_heart"
-BLOCK_SIZE = 2400  # 0.1 seconds of audio, so stopping feels instant
 ENGLISH_ACCENTS = ("a", "b")
 VOICES_FOLDER = Path(HF_HUB_CACHE) / "models--hexgrad--Kokoro-82M" / "snapshots"
 
@@ -34,8 +33,9 @@ def find_downloaded_voices():
     return sorted(voices)
 
 
-class Speaker:
+class Voice:
     def __init__(self, devices):
+        # devices is a dictionary like {"mic": 5, "monitor": 3} - a name for each output
         if torch.cuda.is_available():
             self.device_name = "cuda"
         else:
@@ -46,44 +46,36 @@ class Speaker:
         show_progress(2, "Loading British pronunciation...")
         british = KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", model=american.model)
         self.pipelines = {"a": american, "b": british}
-        self.voice = DEFAULT_VOICE
-        self.blend_voice = None
-        self.blend_amount = 0.5  # how much of blend_voice to mix in, from 0 to 1
+        self.voice_name = DEFAULT_VOICE
+        self.blend_voice_name = None
+        self.blend_amount = 0.5  # how much of the blend voice to mix in, from 0 to 1
         self.speed = 1.0  # 1.0 is normal, 1.3 is 30% faster
         self.pronunciations = {}  # word: how to say it
         self.stopped = threading.Event()
 
         show_progress(3, "Opening audio devices...")
-        self.streams = []
-        for device in devices:
-            stream = sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device)
-            stream.start()
-            self.streams.append(stream)
+        self.outputs = {}
+        for name, device in devices.items():
+            self.outputs[name] = AudioOutput(device)
 
     def current_voice(self):
-        if not self.blend_voice:
-            return self.voice
+        if not self.blend_voice_name:
+            return self.voice_name
 
         # A voice is a list of numbers, so a blend is a weighted average of two voices
-        pipeline = self.pipelines[self.voice[0]]
-        first = pipeline.load_voice(self.voice)
-        second = pipeline.load_voice(self.blend_voice)
+        pipeline = self.pipelines[self.voice_name[0]]
+        first = pipeline.load_voice(self.voice_name)
+        second = pipeline.load_voice(self.blend_voice_name)
         return first * (1 - self.blend_amount) + second * self.blend_amount
 
     def warm_up(self):
-        for _ in self.pipelines[self.voice[0]]("Hello.", voice=self.voice):
+        for _ in self.pipelines[self.voice_name[0]]("Hello.", voice=self.voice_name):
             pass
-
-    def write_until_stopped(self, stream, audio):
-        for start in range(0, len(audio), BLOCK_SIZE):
-            if self.stopped.is_set():
-                return
-            stream.write(audio[start:start + BLOCK_SIZE])
 
     def play(self, audio):
         threads = []
-        for stream in self.streams:
-            thread = threading.Thread(target=self.write_until_stopped, args=(stream, audio))
+        for output in self.outputs.values():
+            thread = threading.Thread(target=output.write, args=(audio, self.stopped))
             thread.start()
             threads.append(thread)
 
@@ -103,7 +95,7 @@ class Speaker:
         chunks = queue.Queue()
 
         # The first voice's accent decides the pronunciation rules
-        pipeline = self.pipelines[self.voice[0]]
+        pipeline = self.pipelines[self.voice_name[0]]
         voice = self.current_voice()
         speed = self.speed
 
@@ -126,6 +118,5 @@ class Speaker:
         self.stopped.set()
 
     def close(self):
-        for stream in self.streams:
-            stream.stop()
-            stream.close()
+        for output in self.outputs.values():
+            output.close()

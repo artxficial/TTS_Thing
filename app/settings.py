@@ -14,6 +14,7 @@ DEFAULTS = {
     "blend_amount": 50,
     "speed": 100,
     "pronunciations": {},
+    "monitor_volume": 30,
 }
 
 

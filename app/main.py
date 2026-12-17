@@ -25,7 +25,7 @@ from tkinter import messagebox, ttk
 
 import keyboard
 
-from focus import get_active_window, switch_to
+from windows_api import get_active_window, switch_to
 from progress import LOADING_STEPS, events, show_progress
 from pronunciation_window import open_pronunciation_window
 
@@ -39,46 +39,144 @@ def load():
         # Imported here instead of at the top, so the loading screen can appear
         # first instead of after these slow imports finish
         import sounddevice as sd
-        from speaker import Speaker, find_downloaded_voices, find_output_device
+        from voice import Voice, find_downloaded_voices, find_output_device
 
         show_progress(1, "Loading voice model...")
         cable = find_output_device(CABLE_NAME)
         speakers = sd.default.device[1]
-        speaker = Speaker([cable, speakers])
+        voice = Voice({"mic": cable, "monitor": speakers})
 
         show_progress(4, "Warming up...")
-        speaker.warm_up()
-        events.put(("ready", speaker, find_downloaded_voices()))
+        voice.warm_up()
+        events.put(("ready", voice, find_downloaded_voices()))
     except Exception:
         events.put(("error", traceback.format_exc()))
 
 
-def build_app(root, speaker, voices):
+def build_app(root, voice, voices):
     settings = load_settings()
     texts = queue.Queue()
 
     def speak_worker():
         while True:
-            speaker.speak(texts.get())
+            voice.speak(texts.get())
 
     threading.Thread(target=speak_worker, daemon=True).start()
 
-    # The saved voice might have been deleted since, so only use it if it still exists
-    if settings["voice"] in voices:
-        speaker.voice = settings["voice"]
-    voice_choice = tk.StringVar(value=speaker.voice)
+    container = ttk.Frame(root, padding=15)
+    container.pack(fill="both", expand=True)
+    container.columnconfigure(0, weight=1)
 
-    def on_voice_change(*args):
-        speaker.voice = voice_choice.get()
-        settings["voice"] = speaker.voice
+    # Text box
+    entry = ttk.Entry(container, font=("Segoe UI", 12))
+    entry.grid(row=0, column=0, sticky="ew")
+    entry.focus()
+    hint = ttk.Label(container, text="Enter to speak  ·  Esc to stop", foreground="gray")
+    hint.grid(row=1, column=0, sticky="w", pady=(4, 12))
+
+    def add_slider(parent, row, label, from_, to, setting_key, on_change):
+        # Every slider works the same way: snap to steps of 5, show the value,
+        # update the voice while dragging, and save once it's let go
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=4)
+        slider = ttk.Scale(parent, from_=from_, to=to, value=settings[setting_key])
+        slider.grid(row=row, column=1, sticky="ew", padx=10)
+        value_label = ttk.Label(parent, text=f"{settings[setting_key]}%", width=5)
+        value_label.grid(row=row, column=2, sticky="e")
+
+        def on_move(value):
+            rounded = round(float(value) / 5) * 5
+            value_label["text"] = f"{rounded}%"
+            on_change(rounded)
+
+        def on_release(event):
+            settings[setting_key] = round(slider.get() / 5) * 5
+            save_settings(settings)
+
+        slider["command"] = on_move
+        slider.bind("<ButtonRelease-1>", on_release)
+        on_change(settings[setting_key])
+        return slider
+
+    # Voice section
+    voice_section = ttk.LabelFrame(container, text="Voice", padding=10)
+    voice_section.grid(row=2, column=0, sticky="ew")
+    voice_section.columnconfigure(1, weight=1)
+
+    # The saved voices might have been deleted since, so only use them if they still exist
+    if settings["voice"] in voices:
+        voice.voice_name = settings["voice"]
+    if settings["blend_voice"] in voices:
+        voice.blend_voice_name = settings["blend_voice"]
+
+    ttk.Label(voice_section, text="Voice").grid(row=0, column=0, sticky="w", pady=4)
+    voice_menu = ttk.Combobox(voice_section, values=voices, state="readonly")
+    voice_menu.set(voice.voice_name)
+    voice_menu.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(10, 0))
+
+    ttk.Label(voice_section, text="Mix with").grid(row=1, column=0, sticky="w", pady=4)
+    blend_menu = ttk.Combobox(voice_section, values=[NO_BLEND] + voices, state="readonly")
+    blend_menu.set(voice.blend_voice_name or NO_BLEND)
+    blend_menu.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(10, 0))
+
+    def set_blend_amount(value):
+        voice.blend_amount = value / 100
+
+    blend_slider = add_slider(voice_section, 2, "Mix", 0, 100, "blend_amount", set_blend_amount)
+
+    def update_blend_slider():
+        if voice.blend_voice_name:
+            blend_slider.state(["!disabled"])
+        else:
+            blend_slider.state(["disabled"])
+
+    def on_voice_change(event):
+        voice.voice_name = voice_menu.get()
+        settings["voice"] = voice.voice_name
         save_settings(settings)
 
-    top_row = tk.Frame(root)
-    top_row.pack(padx=10, pady=(10, 0), fill="x")
+    def on_blend_voice_change(event):
+        if blend_menu.get() == NO_BLEND:
+            voice.blend_voice_name = None
+        else:
+            voice.blend_voice_name = blend_menu.get()
+        settings["blend_voice"] = voice.blend_voice_name
+        save_settings(settings)
+        update_blend_slider()
 
-    voice_choice.trace_add("write", on_voice_change)
-    voice_menu = tk.OptionMenu(top_row, voice_choice, *voices)
-    voice_menu.pack(side="left")
+    voice_menu.bind("<<ComboboxSelected>>", on_voice_change)
+    blend_menu.bind("<<ComboboxSelected>>", on_blend_voice_change)
+    update_blend_slider()
+
+    # Playback section
+    playback_section = ttk.LabelFrame(container, text="Playback", padding=10)
+    playback_section.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+    playback_section.columnconfigure(1, weight=1)
+
+    def set_speed(value):
+        voice.speed = value / 100
+
+    def set_volume(value):
+        # Only changes what you hear - the mic always gets the voice at full volume
+        voice.outputs["monitor"].volume = value / 100
+
+    add_slider(playback_section, 0, "Speed", 50, 200, "speed", set_speed)
+    add_slider(playback_section, 1, "Volume", 0, 150, "monitor_volume", set_volume)
+
+    # Bottom bar
+    bottom_bar = ttk.Frame(container)
+    bottom_bar.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+
+    ttk.Label(bottom_bar, text="Jump key").pack(side="left")
+    hotkey_button = ttk.Button(bottom_bar, text=settings["focus_hotkey"], width=12)
+    hotkey_button.pack(side="left", padx=(8, 0))
+
+    voice.pronunciations = settings["pronunciations"]
+    pronunciation_button = ttk.Button(
+        bottom_bar,
+        text="Pronunciations",
+        command=lambda: open_pronunciation_window(root, voice, settings),
+    )
+    pronunciation_button.pack(side="left", padx=(8, 0))
 
     always_on_top = tk.BooleanVar(value=settings["always_on_top"])
     root.attributes("-topmost", always_on_top.get())
@@ -88,83 +186,10 @@ def build_app(root, speaker, voices):
         settings["always_on_top"] = always_on_top.get()
         save_settings(settings)
 
-    top_toggle = tk.Checkbutton(top_row, text="Always on top", variable=always_on_top, command=on_top_toggle)
+    top_toggle = ttk.Checkbutton(bottom_bar, text="Always on top", variable=always_on_top, command=on_top_toggle)
     top_toggle.pack(side="right")
 
-    blend_row = tk.Frame(root)
-    blend_row.pack(padx=10, pady=(5, 0), fill="x")
-    tk.Label(blend_row, text="Mix with:").pack(side="left")
-
-    if settings["blend_voice"] in voices:
-        speaker.blend_voice = settings["blend_voice"]
-    speaker.blend_amount = settings["blend_amount"] / 100
-
-    blend_choice = tk.StringVar(value=speaker.blend_voice or NO_BLEND)
-    blend_menu = tk.OptionMenu(blend_row, blend_choice, NO_BLEND, *voices)
-    blend_menu.pack(side="left", padx=5)
-
-    blend_slider = tk.Scale(blend_row, from_=0, to=100, orient="horizontal", length=150, label="Mix %")
-    blend_slider.set(settings["blend_amount"])
-    blend_slider.pack(side="left", padx=5)
-
-    def update_slider_state():
-        if speaker.blend_voice:
-            blend_slider["state"] = "normal"
-        else:
-            blend_slider["state"] = "disabled"
-
-    def on_blend_voice_change(*args):
-        if blend_choice.get() == NO_BLEND:
-            speaker.blend_voice = None
-        else:
-            speaker.blend_voice = blend_choice.get()
-        settings["blend_voice"] = speaker.blend_voice
-        save_settings(settings)
-        update_slider_state()
-
-    def on_slider_move(value):
-        speaker.blend_amount = int(value) / 100
-
-    def on_slider_release(event):
-        # Saving only when the slider is let go, not on every tiny move
-        settings["blend_amount"] = blend_slider.get()
-        save_settings(settings)
-
-    blend_choice.trace_add("write", on_blend_voice_change)
-    blend_slider["command"] = on_slider_move
-    blend_slider.bind("<ButtonRelease-1>", on_slider_release)
-    update_slider_state()
-
-    speed_row = tk.Frame(root)
-    speed_row.pack(padx=10, pady=(5, 0), fill="x")
-    speaker.speed = settings["speed"] / 100
-
-    speed_slider = tk.Scale(speed_row, from_=50, to=200, resolution=5, orient="horizontal", length=250, label="Speed %")
-    speed_slider.set(settings["speed"])
-    speed_slider.pack(side="left")
-
-    def on_speed_move(value):
-        speaker.speed = int(value) / 100
-
-    def on_speed_release(event):
-        settings["speed"] = speed_slider.get()
-        save_settings(settings)
-
-    speed_slider["command"] = on_speed_move
-    speed_slider.bind("<ButtonRelease-1>", on_speed_release)
-
-    speaker.pronunciations = settings["pronunciations"]
-    pronunciation_button = tk.Button(
-        speed_row,
-        text="Pronunciations...",
-        command=lambda: open_pronunciation_window(root, speaker, settings),
-    )
-    pronunciation_button.pack(side="right", anchor="s")
-
-    entry = tk.Entry(root, width=50, font=("Segoe UI", 12))
-    entry.pack(padx=10, pady=10)
-    entry.focus()
-
+    # Keys and hotkeys
     previous_window = None
 
     def on_enter(event):
@@ -181,7 +206,7 @@ def build_app(root, speaker, voices):
     def on_escape(event):
         while not texts.empty():
             texts.get_nowait()
-        speaker.stop()
+        voice.stop()
 
     def on_focus_hotkey(event):
         nonlocal previous_window
@@ -194,12 +219,12 @@ def build_app(root, speaker, voices):
         root.deiconify()
         switch_to(our_window)
         entry.focus_set()
-        # The slash also reaches this box, so wait a moment and remove it
+        # The hotkey's character can also reach this box, so wait a moment and remove it
         root.after(50, lambda: entry.delete(0, tk.END))
 
     def on_close():
         keyboard.unhook_all()
-        speaker.close()
+        voice.close()
         root.destroy()
 
     # keyboard runs its callback on its own thread, and tkinter must only be
@@ -209,12 +234,6 @@ def build_app(root, speaker, voices):
 
     hotkey_handle = keyboard.add_hotkey(settings["focus_hotkey"], send_focus_event)
     root.bind("<<FocusBox>>", on_focus_hotkey)
-
-    hotkey_row = tk.Frame(root)
-    hotkey_row.pack(padx=10, pady=(0, 10), fill="x")
-    tk.Label(hotkey_row, text="Jump-to-box key:").pack(side="left")
-    hotkey_button = tk.Button(hotkey_row, text=settings["focus_hotkey"], width=12)
-    hotkey_button.pack(side="left", padx=5)
 
     new_hotkeys = queue.Queue()
 
@@ -237,11 +256,11 @@ def build_app(root, speaker, voices):
             save_settings(settings)
 
         hotkey_button["text"] = settings["focus_hotkey"]
-        hotkey_button["state"] = "normal"
+        hotkey_button.state(["!disabled"])
 
     def on_change_hotkey():
         hotkey_button["text"] = "Press a key..."
-        hotkey_button["state"] = "disabled"
+        hotkey_button.state(["disabled"])
         threading.Thread(target=wait_for_new_hotkey, daemon=True).start()
         check_new_hotkey()
 
@@ -256,13 +275,18 @@ def main():
     root = tk.Tk()
     root.title("TTS Mic")
     root.attributes("-topmost", True)
+    root.resizable(False, False)
+    # "vista" is a theme built into tkinter on Windows that draws native Vista/Windows 7 style controls
+    ttk.Style().theme_use("vista")
 
-    loading_label = tk.Label(root, text="Starting...", font=("Segoe UI", 11))
-    loading_label.pack(padx=20, pady=(20, 5))
-    loading_bar = ttk.Progressbar(root, length=350, maximum=LOADING_STEPS)
-    loading_bar.pack(padx=20, pady=5)
-    elapsed_label = tk.Label(root, text="0.0s", font=("Segoe UI", 9), fg="gray")
-    elapsed_label.pack(padx=20, pady=(0, 15))
+    loading_screen = ttk.Frame(root, padding=20)
+    loading_screen.pack()
+    loading_label = ttk.Label(loading_screen, text="Starting...", font=("Segoe UI", 11))
+    loading_label.pack(pady=(0, 8))
+    loading_bar = ttk.Progressbar(loading_screen, length=350, maximum=LOADING_STEPS)
+    loading_bar.pack()
+    elapsed_label = ttk.Label(loading_screen, text="0.0s", foreground="gray")
+    elapsed_label.pack(pady=(8, 0))
     start_time = time.time()
 
     def check_events():
@@ -278,13 +302,11 @@ def main():
                 loading_label["text"] = label
 
             elif kind == "ready":
-                _, speaker, voices = event
+                _, voice, voices = event
                 print(f"Loaded in {time.time() - start_time:.1f}s")
-                loading_label.destroy()
-                loading_bar.destroy()
-                elapsed_label.destroy()
-                root.title(f"TTS Mic ({speaker.device_name.upper()})")
-                build_app(root, speaker, voices)
+                loading_screen.destroy()
+                root.title(f"TTS Mic ({voice.device_name.upper()})")
+                build_app(root, voice, voices)
                 return
 
             elif kind == "error":
