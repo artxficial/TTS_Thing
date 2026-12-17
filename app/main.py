@@ -59,7 +59,8 @@ def build_app(root, voice, voices):
 
     def speak_worker():
         while True:
-            voice.speak(texts.get())
+            text, output_names = texts.get()
+            voice.speak(text, output_names)
 
     threading.Thread(target=speak_worker, daemon=True).start()
 
@@ -77,6 +78,16 @@ def build_app(root, voice, voices):
     hint.pack(side="left")
     settings_button = ttk.Button(hint_row, width=12)
     settings_button.pack(side="right")
+
+    def on_preview():
+        # Plays only in your speakers and keeps the text, so you can tweak it before sending
+        text = entry.get().strip()
+        if text:
+            texts.put((text, ("monitor",)))
+        entry.focus_set()
+
+    preview_button = ttk.Button(hint_row, text="Preview", command=on_preview)
+    preview_button.pack(side="right", padx=(0, 6))
 
     def add_slider(parent, row, label, from_, to, setting_key, on_change):
         # Every slider works the same way: snap to steps of 5, show the value,
@@ -200,7 +211,7 @@ def build_app(root, voice, voices):
         nonlocal previous_window
         text = entry.get().strip()
         if text:
-            texts.put(text)
+            texts.put((text, ("mic", "monitor")))
         entry.delete(0, tk.END)
 
         if previous_window:

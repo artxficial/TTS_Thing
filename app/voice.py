@@ -72,9 +72,10 @@ class Voice:
         for _ in self.pipelines[self.voice_name[0]]("Hello.", voice=self.voice_name):
             pass
 
-    def play(self, audio):
+    def play(self, audio, output_names):
         threads = []
-        for output in self.outputs.values():
+        for name in output_names:
+            output = self.outputs[name]
             thread = threading.Thread(target=output.write, args=(audio, self.stopped))
             thread.start()
             threads.append(thread)
@@ -89,7 +90,8 @@ class Voice:
             text = re.sub(pattern, sounds_like, text, flags=re.IGNORECASE)
         return text
 
-    def speak(self, text):
+    def speak(self, text, output_names=("mic", "monitor")):
+        # output_names picks where it plays: both by default, or just "monitor" for a preview
         text = self.fix_pronunciations(text)
         self.stopped.clear()
         chunks = queue.Queue()
@@ -112,7 +114,7 @@ class Voice:
             audio = chunks.get()
             if audio is None or self.stopped.is_set():
                 break
-            self.play(audio)
+            self.play(audio, output_names)
 
     def stop(self):
         self.stopped.set()
