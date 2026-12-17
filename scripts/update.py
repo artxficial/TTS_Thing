@@ -16,16 +16,25 @@ OLD_FILES = ("tts.py", "update.py", "download_models.py", "README.txt")
 SKIPPED = ("venv", ".git")
 
 
+def parse_version(text):
+    # Turns "1.10.2" into (1, 10, 2) so versions compare number by number:
+    # (1, 10) is newer than (1, 9), even though "1.10" < "1.9" as text
+    parts = []
+    for part in text.strip().lstrip("\ufeff").split("."):
+        parts.append(int(part))
+    return tuple(parts)
+
+
 def read_local_version():
     version_file = APP_FOLDER / "version.txt"
     if not version_file.exists():
-        return 0
-    return int(version_file.read_text().strip())
+        return (0,)
+    return parse_version(version_file.read_text())
 
 
 def read_online_version():
     with urllib.request.urlopen(VERSION_URL, timeout=5) as response:
-        return int(response.read().decode().strip())
+        return parse_version(response.read().decode())
 
 
 def download_and_replace_files():
@@ -61,15 +70,15 @@ def main():
     try:
         local_version = read_local_version()
         online_version = read_online_version()
-    except Exception:
-        print("Couldn't check for updates. Starting anyway.")
+    except Exception as error:
+        print(f"Couldn't check for updates ({error}). Starting anyway.")
         return
 
     if online_version <= local_version:
         print("Up to date.")
         return
 
-    print(f"Updating from version {local_version} to {online_version}...")
+    print("Updating to the newest version...")
     old_requirements = (APP_FOLDER / "requirements.txt").read_text()
     download_and_replace_files()
 
