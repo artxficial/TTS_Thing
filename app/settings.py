@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 
@@ -11,11 +12,14 @@ DEFAULTS = {
     "always_on_top": True,
     "blend_voice": None,
     "blend_amount": 50,
+    "speed": 100,
+    "pronunciations": {},
 }
 
 
 def load_settings():
-    settings = dict(DEFAULTS)
+    # deepcopy so changing the settings never changes DEFAULTS itself
+    settings = copy.deepcopy(DEFAULTS)
     if SETTINGS_FILE.exists():
         settings.update(json.loads(SETTINGS_FILE.read_text()))
     return settings

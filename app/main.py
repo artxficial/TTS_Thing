@@ -27,6 +27,7 @@ import keyboard
 
 from focus import get_active_window, switch_to
 from progress import LOADING_STEPS, events, show_progress
+from pronunciation_window import open_pronunciation_window
 
 CABLE_NAME = "CABLE Input"
 NO_BLEND = "(none)"
@@ -133,6 +134,32 @@ def build_app(root, speaker, voices):
     blend_slider["command"] = on_slider_move
     blend_slider.bind("<ButtonRelease-1>", on_slider_release)
     update_slider_state()
+
+    speed_row = tk.Frame(root)
+    speed_row.pack(padx=10, pady=(5, 0), fill="x")
+    speaker.speed = settings["speed"] / 100
+
+    speed_slider = tk.Scale(speed_row, from_=50, to=200, resolution=5, orient="horizontal", length=250, label="Speed %")
+    speed_slider.set(settings["speed"])
+    speed_slider.pack(side="left")
+
+    def on_speed_move(value):
+        speaker.speed = int(value) / 100
+
+    def on_speed_release(event):
+        settings["speed"] = speed_slider.get()
+        save_settings(settings)
+
+    speed_slider["command"] = on_speed_move
+    speed_slider.bind("<ButtonRelease-1>", on_speed_release)
+
+    speaker.pronunciations = settings["pronunciations"]
+    pronunciation_button = tk.Button(
+        speed_row,
+        text="Pronunciations...",
+        command=lambda: open_pronunciation_window(root, speaker, settings),
+    )
+    pronunciation_button.pack(side="right", anchor="s")
 
     entry = tk.Entry(root, width=50, font=("Segoe UI", 12))
     entry.pack(padx=10, pady=10)

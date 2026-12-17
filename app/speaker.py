@@ -1,4 +1,5 @@
 import queue
+import re
 import threading
 from pathlib import Path
 
@@ -48,6 +49,8 @@ class Speaker:
         self.voice = DEFAULT_VOICE
         self.blend_voice = None
         self.blend_amount = 0.5  # how much of blend_voice to mix in, from 0 to 1
+        self.speed = 1.0  # 1.0 is normal, 1.3 is 30% faster
+        self.pronunciations = {}  # word: how to say it
         self.stopped = threading.Event()
 
         show_progress(3, "Opening audio devices...")
@@ -87,16 +90,25 @@ class Speaker:
         for thread in threads:
             thread.join()
 
+    def fix_pronunciations(self, text):
+        for word, sounds_like in self.pronunciations.items():
+            # \b means "edge of a word", so "art" doesn't change inside "party"
+            pattern = rf"\b{re.escape(word)}\b"
+            text = re.sub(pattern, sounds_like, text, flags=re.IGNORECASE)
+        return text
+
     def speak(self, text):
+        text = self.fix_pronunciations(text)
         self.stopped.clear()
         chunks = queue.Queue()
 
         # The first voice's accent decides the pronunciation rules
         pipeline = self.pipelines[self.voice[0]]
         voice = self.current_voice()
+        speed = self.speed
 
         def generate():
-            for _, _, audio in pipeline(text, voice=voice):
+            for _, _, audio in pipeline(text, voice=voice, speed=speed):
                 if self.stopped.is_set():
                     break
                 chunks.put(audio.cpu().numpy().astype(np.float32))
