@@ -1,0 +1,71 @@
+import io
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+REPO = "artxficial/TTS_Thing"
+BRANCH = "main"
+VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/version.txt"
+ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
+APP_FOLDER = Path(__file__).parent
+SKIPPED = ("venv", ".git")
+
+
+def read_local_version():
+    version_file = APP_FOLDER / "version.txt"
+    if not version_file.exists():
+        return 0
+    return int(version_file.read_text().strip())
+
+
+def read_online_version():
+    with urllib.request.urlopen(VERSION_URL, timeout=5) as response:
+        return int(response.read().decode().strip())
+
+
+def download_and_replace_files():
+    with urllib.request.urlopen(ZIP_URL, timeout=30) as response:
+        archive = zipfile.ZipFile(io.BytesIO(response.read()))
+
+    # GitHub puts everything inside a folder like "TTS_Thing-main/"
+    top_folder = archive.namelist()[0]
+    for name in archive.namelist():
+        relative_path = name[len(top_folder):]
+        if not relative_path or relative_path.endswith("/"):
+            continue
+        if relative_path.split("/")[0] in SKIPPED:
+            continue
+
+        target = APP_FOLDER / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(name) as source, open(target, "wb") as destination:
+            shutil.copyfileobj(source, destination)
+
+
+def main():
+    try:
+        local_version = read_local_version()
+        online_version = read_online_version()
+    except Exception:
+        print("Couldn't check for updates. Starting anyway.")
+        return
+
+    if online_version <= local_version:
+        return
+
+    print(f"Updating from version {local_version} to {online_version}...")
+    old_requirements = (APP_FOLDER / "requirements.txt").read_text()
+    download_and_replace_files()
+
+    if (APP_FOLDER / "requirements.txt").read_text() != old_requirements:
+        print("Installing new packages...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(APP_FOLDER / "requirements.txt")])
+
+    print("Update done.")
+
+
+if __name__ == "__main__":
+    main()
