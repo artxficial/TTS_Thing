@@ -10,11 +10,12 @@ DEFAULTS = {
     "focus_hotkey": "/",
     "voice": "af_heart",
     "always_on_top": True,
+    "show_settings": False,
     "blend_voice": None,
     "blend_amount": 50,
     "speed": 100,
     "pronunciations": {},
-    "monitor_volume": 30,
+    "monitor_volume": 100,
 }
 
 

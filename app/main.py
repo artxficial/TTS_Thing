@@ -71,8 +71,12 @@ def build_app(root, voice, voices):
     entry = ttk.Entry(container, font=("Segoe UI", 12))
     entry.grid(row=0, column=0, sticky="ew")
     entry.focus()
-    hint = ttk.Label(container, text="Enter to speak  ·  Esc to stop", foreground="gray")
-    hint.grid(row=1, column=0, sticky="w", pady=(4, 12))
+    hint_row = ttk.Frame(container)
+    hint_row.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+    hint = ttk.Label(hint_row, text="Enter to speak  ·  Esc to stop", foreground="gray")
+    hint.pack(side="left")
+    settings_button = ttk.Button(hint_row, width=12)
+    settings_button.pack(side="right")
 
     def add_slider(parent, row, label, from_, to, setting_key, on_change):
         # Every slider works the same way: snap to steps of 5, show the value,
@@ -99,7 +103,7 @@ def build_app(root, voice, voices):
 
     # Voice section
     voice_section = ttk.LabelFrame(container, text="Voice", padding=10)
-    voice_section.grid(row=2, column=0, sticky="ew")
+    voice_section.grid(row=2, column=0, sticky="ew", pady=(10, 0))
     voice_section.columnconfigure(1, weight=1)
 
     # The saved voices might have been deleted since, so only use them if they still exist
@@ -270,12 +274,40 @@ def build_app(root, voice, voices):
     entry.bind("<Escape>", on_escape)
     root.protocol("WM_DELETE_WINDOW", on_close)
 
+    def fit_window():
+        # Resize the window to fit what's showing, keeping any extra width the user added,
+        # and never let it shrink smaller than that
+        root.update_idletasks()
+        width = max(root.winfo_width(), root.winfo_reqwidth())
+        height = root.winfo_reqheight()
+        root.minsize(root.winfo_reqwidth(), height)
+        root.geometry(f"{width}x{height}")
+
+    def show_settings_sections(visible):
+        if visible:
+            voice_section.grid()
+            playback_section.grid()
+            settings_button["text"] = "Settings ▴"
+        else:
+            # grid_remove hides a section but remembers where it goes, so grid() brings it back
+            voice_section.grid_remove()
+            playback_section.grid_remove()
+            settings_button["text"] = "Settings ▾"
+        fit_window()
+
+    def on_settings_toggle():
+        settings["show_settings"] = not settings["show_settings"]
+        save_settings(settings)
+        show_settings_sections(settings["show_settings"])
+
+    settings_button["command"] = on_settings_toggle
+    show_settings_sections(settings["show_settings"])
+
 
 def main():
     root = tk.Tk()
     root.title("TTS Mic")
     root.attributes("-topmost", True)
-    root.resizable(False, False)
     # "vista" is a theme built into tkinter on Windows that draws native Vista/Windows 7 style controls
     ttk.Style().theme_use("vista")
 
