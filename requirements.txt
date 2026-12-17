@@ -1,0 +1,5 @@
+kokoro
+soundfile
+sounddevice
+numpy
+keyboard
