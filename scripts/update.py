@@ -10,7 +10,9 @@ REPO = "artxficial/TTS_Thing"
 BRANCH = "main"
 VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/version.txt"
 ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
-APP_FOLDER = Path(__file__).parent
+APP_FOLDER = Path(__file__).parent.parent
+# Files from before the folders were reorganized
+OLD_FILES = ("tts.py", "update.py", "download_models.py", "README.txt")
 SKIPPED = ("venv", ".git")
 
 
@@ -45,7 +47,17 @@ def download_and_replace_files():
             shutil.copyfileobj(source, destination)
 
 
+def delete_old_files():
+    for name in OLD_FILES:
+        old_file = APP_FOLDER / name
+        if old_file.exists():
+            old_file.unlink()
+
+
 def main():
+    delete_old_files()
+
+    print("Checking for updates...")
     try:
         local_version = read_local_version()
         online_version = read_online_version()
@@ -54,6 +66,7 @@ def main():
         return
 
     if online_version <= local_version:
+        print("Up to date.")
         return
 
     print(f"Updating from version {local_version} to {online_version}...")

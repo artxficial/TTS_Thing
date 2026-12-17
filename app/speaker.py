@@ -1,0 +1,106 @@
+import queue
+import threading
+from pathlib import Path
+
+import numpy as np
+import sounddevice as sd
+import torch
+from huggingface_hub.constants import HF_HUB_CACHE
+from kokoro import KPipeline
+
+from progress import show_progress
+
+SAMPLE_RATE = 24000
+DEFAULT_VOICE = "af_heart"
+BLOCK_SIZE = 2400  # 0.1 seconds of audio, so stopping feels instant
+ENGLISH_ACCENTS = ("a", "b")
+VOICES_FOLDER = Path(HF_HUB_CACHE) / "models--hexgrad--Kokoro-82M" / "snapshots"
+
+
+def find_output_device(name):
+    for index, device in enumerate(sd.query_devices()):
+        if name in device["name"] and device["max_output_channels"] > 0:
+            return index
+    raise RuntimeError(f"No output device found containing '{name}'")
+
+
+def find_downloaded_voices():
+    # English voices only: "a" = American, "b" = British
+    voices = set()
+    for accent in ENGLISH_ACCENTS:
+        for path in VOICES_FOLDER.glob(f"*/voices/{accent}*.pt"):
+            voices.add(path.stem)
+    return sorted(voices)
+
+
+class Speaker:
+    def __init__(self, devices):
+        if torch.cuda.is_available():
+            self.device_name = "cuda"
+        else:
+            self.device_name = "cpu"
+
+        # Each accent needs its own pronunciation rules, but they share one model
+        american = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M", device=self.device_name)
+        show_progress(2, "Loading British pronunciation...")
+        british = KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", model=american.model)
+        self.pipelines = {"a": american, "b": british}
+        self.voice = DEFAULT_VOICE
+        self.stopped = threading.Event()
+
+        show_progress(3, "Opening audio devices...")
+        self.streams = []
+        for device in devices:
+            stream = sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=device)
+            stream.start()
+            self.streams.append(stream)
+
+    def warm_up(self):
+        for _ in self.pipelines[self.voice[0]]("Hello.", voice=self.voice):
+            pass
+
+    def write_until_stopped(self, stream, audio):
+        for start in range(0, len(audio), BLOCK_SIZE):
+            if self.stopped.is_set():
+                return
+            stream.write(audio[start:start + BLOCK_SIZE])
+
+    def play(self, audio):
+        threads = []
+        for stream in self.streams:
+            thread = threading.Thread(target=self.write_until_stopped, args=(stream, audio))
+            thread.start()
+            threads.append(thread)
+
+        for thread in threads:
+            thread.join()
+
+    def speak(self, text):
+        self.stopped.clear()
+        chunks = queue.Queue()
+
+        voice = self.voice
+        pipeline = self.pipelines[voice[0]]
+
+        def generate():
+            for _, _, audio in pipeline(text, voice=voice):
+                if self.stopped.is_set():
+                    break
+                chunks.put(audio.cpu().numpy().astype(np.float32))
+            chunks.put(None)
+
+        threading.Thread(target=generate).start()
+
+        while True:
+            audio = chunks.get()
+            if audio is None or self.stopped.is_set():
+                break
+            self.play(audio)
+
+    def stop(self):
+        self.stopped.set()
+
+    def close(self):
+        for stream in self.streams:
+            stream.stop()
+            stream.close()

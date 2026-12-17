@@ -24,7 +24,7 @@ echo Installing packages. This can take several minutes...
 venv\Scripts\python.exe -m pip install -r requirements.txt
 
 echo Downloading the voice model...
-venv\Scripts\python.exe download_models.py
+venv\Scripts\python.exe scripts\download_models.py
 
 echo.
 echo All done. Double-click run.bat to start.
