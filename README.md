@@ -4,17 +4,14 @@ Type text and it gets spoken into your microphone, using the Kokoro voice model.
 
 ## Setup (one time)
 
-1. **Install Python 3.12**
-   - Go to python.org/downloads/windows and get the **Python install manager**.
-   - After installing it, open PowerShell and run: `py install 3.12`
-
-2. **Install VB-Cable** (the virtual microphone)
+1. **Install VB-Cable** (the virtual microphone)
    - Download it from vb-audio.com/Cable
    - Unzip it, right-click `VBCABLE_Setup_x64.exe` → **Run as administrator** → **Install**
    - Restart your PC.
    - Check that **Settings → System → Sound → Output** is still your speakers/headphones, not "CABLE Input".
 
-3. **Double-click `install.bat`** and wait until it says "All done".
+2. **Double-click `install.bat`** and wait until it says "All done".
+   It installs everything else, including Python, by itself.
    If you have an NVIDIA graphics card, it uses it automatically for faster speech (bigger download, about 3 GB).
 
 ## Using it

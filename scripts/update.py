@@ -56,6 +56,16 @@ def download_and_replace_files():
             shutil.copyfileobj(source, destination)
 
 
+def install_requirements():
+    requirements = str(APP_FOLDER / "requirements.txt")
+    uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv.exe")
+    if Path(uv).exists():
+        subprocess.run([uv, "pip", "install", "--python", sys.executable, "-r", requirements])
+    else:
+        # Older installs were made with pip instead of uv
+        subprocess.run([sys.executable, "-m", "pip", "install", "-r", requirements])
+
+
 def delete_old_files():
     for name in OLD_FILES:
         old_file = APP_FOLDER / name
@@ -84,7 +94,7 @@ def main():
 
     if (APP_FOLDER / "requirements.txt").read_text() != old_requirements:
         print("Installing new packages...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(APP_FOLDER / "requirements.txt")])
+        install_requirements()
 
     print("Update done.")
 
